@@ -42,13 +42,13 @@ def display_picture(index:int, images, disp:SSD1331.SSD1331, font:ImageFont):
 
     draw.rectangle((0, 0, 95, 63), outline="WHITE", width=1)
 
-    #image_ctime = time.strftime("%H:%M:%S", time.localtime(os.path.getctime(file_path)))
-    draw.text((2,2),"test",font=font)
+    image_ctime = time.strftime("%d-%m-%Y", time.localtime(os.path.getctime(file_path)))
+    draw.text((2,2),image_ctime,font=font)
 
     disp.ShowImage(image,0,0)
 
 
-def encoder_test(images,disp,font):
+def check_encoder(images,disp,font):
     global clkLastState,index, LAST_CHECK
     clkState = GPIO.input(ENC_A)
     if clkState != clkLastState and clkState == GPIO.LOW:
@@ -66,20 +66,6 @@ def encoder_test(images,disp,font):
             print("function called from here")
             display_picture(index, images, disp, font)
     clkLastState = clkState
-
-
-
-def encoderValueChange(value, direction):
-    global index, LAST_CHECK
-
-    if direction == "R":
-        index = (index + 1) % dir_len
-    elif direction == "L":
-        index = (index - 1) % dir_len
-
-    LAST_CHECK = time.time()
-
-    display_picture(index, images, disp, font)
 
 try:
     if dir_len == 0:
@@ -100,7 +86,7 @@ try:
 
     while True:
         now = time.time()
-        encoder_test(images,disp,font)
+        check_encoder(images,disp,font)
         if(now - PIC_INTERVAL_S >= LAST_CHECK):
             LAST_CHECK = now
             index = (index +1)%dir_len
