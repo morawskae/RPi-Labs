@@ -13,13 +13,12 @@ import busio
 import paho.mqtt.client as mqtt
 from neopixel import NeoPixel
 import dotenv
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+import RPi.GPIO as GPIO
 
 dotenv.load_dotenv()
-
+# to run use command: sudo .venv/bin/python -X faulthandler ./task10.py
 BME280_ADDRESS = 0x76
-SEA_LEVEL_PRESSURE_HPA = 995
-SAMPLE_INTERVAL_SECONDS = 1
+SEA_LEVEL_PRESSURE_HPA = 993
 PUBLISH_INTERVAL_SECONDS = 15
 PIXEL_COUNT = 2
 PIXEL_PIN = board.D18
@@ -28,41 +27,6 @@ PIXEL_ORDER = "GRB"
 
 BROKER_HOST = "io.adafruit.com"
 BROKER_PORT = 8883
-
-ASSET_DIR = Path(__file__).resolve().parent
-ICON_DIR = Path("/home/pi/list10/icons")
-ICON_SIZE = (8, 8)
-ROW_LAYOUT = (
-    ("Tmp", "device_thermostat.png", 6),
-    ("Hm", "water_drop.png", 16),
-    ("Prs", "speed.png", 26),
-    ("Alt", "landscape.png", 36),
-)
-
-
-def load_icon(filename):
-    image = Image.open(filename).convert("RGBA")
-    image = ImageOps.fit(image,ICON_SIZE,method = Image.LANCZOS)
-    return image 
-
-def draw_display(disp, font, images, values, date, date_font):
-
-    image = Image.new("RGB", (96, 64), "black")
-    draw = ImageDraw.Draw(image)
-    draw.line((2, 41, 93, 41), fill="#16304A")
-
-    for (label, _, y), icon, value in zip(ROW_LAYOUT, images, values):
-        image.paste(icon, (2, y - ICON_SIZE[1] // 2), icon)
-        draw.text((15, y), label, font=font, fill="white", anchor="lm")
-        draw.text((93, y), value, font=font, fill="white", anchor="rm")
-
-    draw.text((0, 57), date, font=date_font, fill="white", anchor="lm")
-    disp.ShowImage(image, 0, 0)
-
-
-def calculate_altitude(pressure_hpa, sea_level_pressure_hpa):
-    pressure_ratio = pressure_hpa / sea_level_pressure_hpa
-    return 44330.0 * (1.0 - pressure_ratio ** 0.1903)
 
 
 def read_bme_sensor(bme):
@@ -82,15 +46,12 @@ def setup_bme280(i2c):
     bme.mode = adafruit_bme280.MODE_NORMAL
     return bme
 
-
 def setup_pixels(use_spi):
     if use_spi:
         return NeoPixel(
             board.SPI(), PIXEL_COUNT, brightness=PIXEL_BRIGHTNESS,
             pixel_order=PIXEL_ORDER, auto_write=False,
         )
-
-    from neopixel import NeoPixel
 
     return NeoPixel(
         PIXEL_PIN, PIXEL_COUNT, brightness=PIXEL_BRIGHTNESS,
@@ -129,7 +90,6 @@ def setup_mqtt(username, key, pixels):
         client.subscribe([(topic, 0) for topic in (*led_topics, errors_topic, throttle_topic)])
 
     def on_subscribe(client, userdata, mid, reason_codes, properties):
-        # Restore the dashboard settings once the subscriptions are active.
         for topic, reason_code in zip(led_topics, reason_codes):
             if reason_code.is_failure:
                 print(f"Adafruit IO rejected the subscription to {topic}", flush=True)
@@ -198,7 +158,6 @@ def publish_readings(client, username, temperature, humidity, pressure):
 def main():
     parser = argparse.ArgumentParser(description="Task 10 Raspberry Pi weather station")
     display_mode = parser.add_mutually_exclusive_group()
-    display_mode.add_argument("--no-oled", action="store_true", help="Run without the SSD1331")
     display_mode.add_argument("--spi-led", action="store_true", help="Use SPI for the WS2812 and skip the OLED")
     args = parser.parse_args()
     username = os.getenv("AIO_USERNAME", "").strip()
@@ -210,21 +169,9 @@ def main():
         i2c = busio.I2C(board.SCL, board.SDA)
         cleanup.callback(i2c.deinit)
         bme = setup_bme280(i2c)
-
         disp = None
-        if not (args.no_oled or args.spi_led):
-            import RPi.GPIO as GPIO
-            import SSD1331
-            from PIL import ImageFont
 
-            font_path = ASSET_DIR / "Font.ttf"
-            font = ImageFont.truetype(str(font_path), 11)
-            date_font = ImageFont.truetype(str(font_path), 9)
-            images = [load_icon(ICON_DIR / filename) for _, filename, _ in ROW_LAYOUT]
-
-            cleanup.callback(GPIO.cleanup)
-            disp = SSD1331.SSD1331()
-            disp.Init()
+        cleanup.callback(GPIO.cleanup)
 
         pixels = setup_pixels(args.spi_led)
         cleanup.callback(pixels.deinit)
@@ -232,36 +179,20 @@ def main():
         cleanup.callback(pixels.fill, (0, 0, 0))
         pixels.fill((0, 0, 0))
         pixels.show()
-
         client = setup_mqtt(username, key, pixels)
         client.connect_async(BROKER_HOST, BROKER_PORT, keepalive=60)
         client.loop_start()
         cleanup.callback(client.loop_stop)
         cleanup.callback(client.disconnect)
 
-        next_publish = 0
+        last_check = -1
         while True:
-            sample_started = time.monotonic()
+            now = time.time()
             temperature, humidity, pressure = read_bme_sensor(bme)
 
-            if disp is not None:
-                altitude = calculate_altitude(pressure, SEA_LEVEL_PRESSURE_HPA)
-                date = datetime.now().strftime("%H:%M:%S  %d.%m.%Y")
-                values = (
-                    f"{temperature:.1f} °C",
-                    f"{humidity:.1f} %",
-                    f"{pressure:.1f} hPa",
-                    f"{altitude:.0f} m",
-                )
-                draw_display(disp, font, images, values, date, date_font)
-
-            if sample_started >= next_publish and client.is_connected():
+            if now - last_check >= PUBLISH_INTERVAL_SECONDS and client.is_connected():
+                last_check = now 
                 publish_readings(client, username, temperature, humidity, pressure)
-                next_publish = sample_started + PUBLISH_INTERVAL_SECONDS
-
-            elapsed = time.monotonic() - sample_started
-            time.sleep(max(0, SAMPLE_INTERVAL_SECONDS - elapsed))
-
 
 if __name__ == "__main__":
     try:
