@@ -11,10 +11,14 @@ import adafruit_bme280.advanced as adafruit_bme280
 import board
 import busio
 import paho.mqtt.client as mqtt
+from neopixel import NeoPixel
+import dotenv
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
+dotenv.load_dotenv()
 
 BME280_ADDRESS = 0x76
-SEA_LEVEL_PRESSURE_HPA = 1038
+SEA_LEVEL_PRESSURE_HPA = 995
 SAMPLE_INTERVAL_SECONDS = 1
 PUBLISH_INTERVAL_SECONDS = 15
 PIXEL_COUNT = 2
@@ -26,7 +30,7 @@ BROKER_HOST = "io.adafruit.com"
 BROKER_PORT = 8883
 
 ASSET_DIR = Path(__file__).resolve().parent
-ICON_DIR = Path("/home/pi/list9/icons")
+ICON_DIR = Path("/home/pi/list10/icons")
 ICON_SIZE = (8, 8)
 ROW_LAYOUT = (
     ("Tmp", "device_thermostat.png", 6),
@@ -37,14 +41,11 @@ ROW_LAYOUT = (
 
 
 def load_icon(filename):
-    from PIL import Image, ImageOps
-
-    with Image.open(filename) as image:
-        return ImageOps.fit(image.convert("RGBA"), ICON_SIZE, method=Image.Resampling.LANCZOS)
-
+    image = Image.open(filename).convert("RGBA")
+    image = ImageOps.fit(image,ICON_SIZE,method = Image.LANCZOS)
+    return image 
 
 def draw_display(disp, font, images, values, date, date_font):
-    from PIL import Image, ImageDraw
 
     image = Image.new("RGB", (96, 64), "black")
     draw = ImageDraw.Draw(image)
@@ -84,9 +85,7 @@ def setup_bme280(i2c):
 
 def setup_pixels(use_spi):
     if use_spi:
-        from neopixel_spi import NeoPixel_SPI
-
-        return NeoPixel_SPI(
+        return NeoPixel(
             board.SPI(), PIXEL_COUNT, brightness=PIXEL_BRIGHTNESS,
             pixel_order=PIXEL_ORDER, auto_write=False,
         )
@@ -202,8 +201,8 @@ def main():
     display_mode.add_argument("--no-oled", action="store_true", help="Run without the SSD1331")
     display_mode.add_argument("--spi-led", action="store_true", help="Use SPI for the WS2812 and skip the OLED")
     args = parser.parse_args()
-    username = os.environ.get("AIO_USERNAME", "").strip()
-    key = os.environ.get("AIO_KEY", "").strip()
+    username = os.getenv("AIO_USERNAME", "").strip()
+    key = os.getenv("AIO_KEY", "").strip()
     if not username or not key:
         parser.error("Set the AIO_USERNAME and AIO_KEY environment variables.")
 
